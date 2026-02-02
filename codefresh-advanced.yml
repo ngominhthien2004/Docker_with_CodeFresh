@@ -1,0 +1,159 @@
+# Advanced CodeFresh Pipeline với SonarQube, Security Scanning, và Deployment
+version: '1.0'
+
+stages:
+  - prepare
+  - build
+  - test
+  - scan
+  - deploy
+
+trigger:
+  - push
+  - pull_request
+
+variables:
+  - REGISTRY_DOMAIN: docker.io  # Update với registry của bạn
+  - DOCKER_REPO: your-docker-username  # Update với Docker username
+  - IMAGE_NAME: iris-ml-api
+  - IMAGE_TAG: ${{CF_BRANCH}}-${{CF_SHORT_SHA}}
+
+steps:
+  # Step 1: Prepare - Setup environment
+  prepare_environment:
+    type: bash
+    stage: prepare
+    commands:
+      - echo "Pipeline for ${{CF_REPO_NAME}} - Branch ${{CF_BRANCH}}"
+      - echo "Commit SHA: ${{CF_SHORT_SHA}}"
+      - echo "Build started at $(date)"
+
+  # Step 2: Build Docker Image
+  build_docker_image:
+    type: build
+    stage: build
+    image_name: ${{DOCKER_REPO}}/${{IMAGE_NAME}}
+    image_tag: ${{IMAGE_TAG}}
+    dockerfile: Dockerfile
+    registry: dockerhub
+    context: .
+    on_success:
+      - echo "✓ Docker image built successfully"
+    on_failure:
+      - echo "✗ Docker build failed"
+
+  # Step 3: Run Unit Tests
+  run_unit_tests:
+    type: composition
+    stage: test
+    composition:
+      version: '3'
+      services:
+        test:
+          image: ${{build_docker_image}}
+          command: pytest tests/test_app.py -v --junitxml=test-results/junit.xml --cov=src --cov-report=html --cov-report=term-missing
+          volumes:
+            - ./test-results:/test-results
+    composition_candidates:
+      test:
+        image: ${{build_docker_image}}
+    on_success:
+      - echo "✓ All unit tests passed"
+    on_failure:
+      - echo "✗ Some tests failed"
+
+  # Step 4: Code Quality - SonarQube Analysis (Optional)
+  sonar_analysis:
+    type: bash
+    stage: scan
+    image: sonarsource/sonar-scanner-cli:latest
+    commands:
+      - echo "Running SonarQube analysis..."
+      # Uncomment and update nếu bạn có SonarQube server
+      # - sonar-scanner -Dsonar.projectKey=iris-ml-api -Dsonar.sources=src -Dsonar.host.url=${{SONARQUBE_URL}} -Dsonar.login=${{SONARQUBE_TOKEN}}
+      - echo "SonarQube scan completed"
+    when:
+      branch:
+        only:
+          - main
+          - develop
+
+  # Step 5: Security Scanning - Container Image Scan
+  scan_image_security:
+    type: bash
+    stage: scan
+    image: aquasec/trivy:latest
+    commands:
+      - trivy image --severity HIGH,CRITICAL ${{DOCKER_REPO}}/${{IMAGE_NAME}}:${{IMAGE_TAG}}
+    on_success:
+      - echo "✓ Security scan completed"
+    on_failure:
+      - echo "⚠ Security vulnerabilities found"
+    when:
+      branch:
+        only:
+          - main
+          - master
+
+  # Step 6: Push to Docker Registry
+  push_to_docker_registry:
+    type: push
+    stage: deploy
+    image_name: ${{DOCKER_REPO}}/${{IMAGE_NAME}}
+    image_tag: ${{IMAGE_TAG}}
+    registry: dockerhub
+    when:
+      branch:
+        only:
+          - main
+          - master
+
+  # Step 7: Push Latest Tag
+  push_latest_tag:
+    type: push
+    stage: deploy
+    image_name: ${{DOCKER_REPO}}/${{IMAGE_NAME}}
+    image_tag: latest
+    registry: dockerhub
+    when:
+      branch:
+        only:
+          - main
+          - master
+
+  # Step 8: Create Release (Optional)
+  create_release:
+    type: bash
+    stage: deploy
+    image: alpine:latest
+    commands:
+      - echo "Release version: ${{IMAGE_TAG}}"
+      - echo "Release created at $(date)"
+    when:
+      branch:
+        only:
+          - main
+          - master
+
+  # Notifications on Success
+  notify_success:
+    type: bash
+    stage: deploy
+    commands:
+      - echo "Pipeline completed successfully!"
+      - echo "Image: ${{DOCKER_REPO}}/${{IMAGE_NAME}}:${{IMAGE_TAG}}"
+    on_success:
+      - slack:
+          webhook_url: ${{SLACK_WEBHOOK_URL}}
+          message: "✓ CI Pipeline Success: iris-ml-api:${{IMAGE_TAG}}"
+
+  # Notifications on Failure
+  notify_failure:
+    type: bash
+    stage: deploy
+    commands:
+      - echo "Pipeline failed!"
+    on_failure:
+      - slack:
+          webhook_url: ${{SLACK_WEBHOOK_URL}}
+          message: "✗ CI Pipeline Failed for iris-ml-api on branch ${{CF_BRANCH}}"

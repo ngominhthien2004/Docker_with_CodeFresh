@@ -1,0 +1,51 @@
+version: '1.0'
+metadata:
+  name: iris-ml-api-ci-cd
+  description: 'CI/CD Pipeline for Iris ML API with Docker'
+  author: 'Your Team'
+  version: '1.0.0'
+
+stages:
+  - build
+  - test
+  - deploy
+
+variables:
+  DOCKER_REGISTRY: docker.io
+  IMAGE_NAME: iris-ml-api
+  IMAGE_TAG: ${{CF_BRANCH}}-${{CF_SHORT_SHA}}
+
+steps:
+  build:
+    type: build
+    stage: build
+    image_name: ${{IMAGE_NAME}}
+    image_tag: ${{IMAGE_TAG}}
+    dockerfile: Dockerfile
+    registry: dockerhub
+    context: .
+
+  test:
+    type: composition
+    stage: test
+    composition:
+      version: '3'
+      services:
+        test:
+          image: ${{build}}
+          command: pytest tests/ -v --cov=src --cov-report=term-missing
+    composition_candidates:
+      test:
+        image: ${{build}}
+
+  push:
+    type: push
+    stage: deploy
+    image_name: ${{IMAGE_NAME}}
+    image_tag: ${{IMAGE_TAG}}
+    registry: dockerhub
+    when:
+      branch:
+        only:
+          - main
+          - master

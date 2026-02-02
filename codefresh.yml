@@ -1,0 +1,61 @@
+# Codefresh CI/CD Pipeline for Iris ML API
+version: '1.0'
+
+stages:
+  - build
+  - test
+  - push
+
+steps:
+  # Build Docker image
+  build_image:
+    type: build
+    stage: build
+    image_name: iris-ml-api
+    image_tag: ${{CF_BRANCH}}-${{CF_SHORT_SHA}}
+    dockerfile: Dockerfile
+    registry: dockerhub  # Update with your registry
+    context: .
+
+  # Run tests inside the built image
+  run_tests:
+    type: composition
+    stage: test
+    composition:
+      version: '3'
+      services:
+        test:
+          image: ${{build_image}}
+          command: pytest tests/ -v --cov=src --cov-report=xml
+          environment:
+            - PYTHONUNBUFFERED=1
+    composition_candidates:
+      test:
+        image: ${{build_image}}
+        command: pytest tests/ -v
+
+  # Push image to registry (only on master/main)
+  push_to_registry:
+    type: push
+    stage: push
+    image_name: iris-ml-api
+    image_tag: ${{CF_BRANCH}}-${{CF_SHORT_SHA}}
+    registry: dockerhub
+    when:
+      branch:
+        only:
+          - main
+          - master
+
+  # Push latest tag (only on master/main)
+  push_latest:
+    type: push
+    stage: push
+    image_name: iris-ml-api
+    image_tag: latest
+    registry: dockerhub
+    when:
+      branch:
+        only:
+          - main
+          - master
